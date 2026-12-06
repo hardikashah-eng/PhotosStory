@@ -1,4 +1,8 @@
+import shutil
+import subprocess
 from datetime import date
+
+import pytest
 
 from photostory.generator import fake_episode
 from photostory.render import render_episode
@@ -53,3 +57,27 @@ def test_long_caption_fits_without_truncation(cfg):
         assert page.locator(".cap").bounding_box()["height"] > 100
         assert page.locator(".body").bounding_box()["y"] + page.locator(".body").bounding_box()["height"] < page.locator(".foot").bounding_box()["y"]
         browser.close()
+
+
+
+@needs_browser
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
+def test_unfittable_caption_skips_only_its_card_and_video_scene(cfg, tmp_path):
+    from photostory.share import build_share_pack
+
+    photos = make_photos(3)
+    ep = fake_episode(photos, cfg)
+    first = next(c for c in ep.captions if c.photo == ep.story[0].photo)
+    first.caption = "Unfittable headline " * 300
+    stale = tmp_path / "cards" / "01_chapter.jpg"
+    stale.parent.mkdir()
+    stale.write_bytes(b"stale card")
+    pack = build_share_pack(ep, photos, tmp_path, chapter_seconds=2)
+    assert not stale.exists()
+    assert [p.stem for p in pack.cards] == ["00_title", "02_chapter", "03_chapter", "04_ending", "05_song"]
+    assert pack.video.is_file() and pack.polls.is_file()
+    duration = float(subprocess.check_output([
+        "ffprobe", "-v", "error", "-show_entries", "format=duration",
+        "-of", "csv=p=0", str(pack.video),
+    ]))
+    assert duration == pytest.approx(4 + 2 * 2 + 4 + 7, abs=0.5)

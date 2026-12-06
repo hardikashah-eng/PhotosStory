@@ -260,12 +260,16 @@ def build_share_pack(ep: Episode, photos: list[Photo], out_dir: Path, video: boo
         browser = _launch(pw)
         try:
             page = browser.new_page(viewport={"width": W, "height": H})
+            skipped = set()
             for stem, doc in card_pages(ep, photos):
                 page.set_content(doc)
                 page.wait_for_timeout(100)
-                if not fit_chapter_card(page):
-                    raise ValueError(f"{stem} text exceeds the share card's readable area")
                 path = cards_dir / f"{stem}.jpg"
+                if not fit_chapter_card(page):
+                    log.warning("Skipping %s: text exceeds the share card's readable area", stem)
+                    path.unlink(missing_ok=True)
+                    skipped.add(stem)
+                    continue
                 Image.open(io.BytesIO(page.screenshot())).convert("RGB").save(path, quality=86, optimize=True)
                 pack.cards.append(path)
 
@@ -274,6 +278,8 @@ def build_share_pack(ep: Episode, photos: list[Photo], out_dir: Path, video: boo
                 scenes: list[Path] = []
                 _zoom_scene(pack.cards[0], 4, s := tmp / "s00.mp4"); scenes.append(s)
                 for i, b in enumerate(ep.story, 1):
+                    if f"{i:02d}_chapter" in skipped:
+                        continue  # do not clip the same text in the video
                     big.set_content(_photo_layer(photos[b.photo - 1])); big.wait_for_timeout(150)
                     photo_img = tmp / f"p{i:02d}.jpg"
                     big.screenshot(path=str(photo_img), type="jpeg", quality=92)
