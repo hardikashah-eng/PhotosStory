@@ -14,6 +14,7 @@ from pathlib import Path
 from .config import Config, Secrets, load_config
 from .deliver import Channel, Delivery, make_channels
 from .generator import fake_episode, generate_episode, shuffle_quiz
+from .journal import DeliveryNotSent, Journal, unpack
 from .models import Episode
 from .publish import Publisher
 from .render import cover_photo, render_episode, render_link_email, write_outputs
@@ -64,6 +65,18 @@ def run_episode(
     publisher: Publisher | None = None,
 ) -> RunResult:
     history = History(cfg.history_file)
+    journal = None
+    if cfg.delivery_journal and not dry_run and channels:
+        identities = {ch.name: getattr(ch, "delivery_identity", ch.name) for ch in channels}
+        if len(identities) != len(channels):
+            raise ValueError("Delivery channels need distinct names when using a journal")
+        journal = Journal(cfg.delivery_journal, today, identities)
+        if saved := journal.load():
+            payload, page_url = saved
+            private_out = journal.path.parent / (journal.path.name + ".attachments") / today.isoformat()
+            delivery, out_dir = unpack(payload, private_out)
+            deliver_once(channels, delivery, history, today, journal)
+            return RunResult(delivery.ep, out_dir, page_url, delivery.share)
     photos = fetch_photos(source, cfg, today, history, rng)
     log.info("Writing episode from %d photos", len(photos))
     ep = fake_episode(photos, cfg) if client is None else generate_episode(photos, cfg, client, rng)
@@ -110,12 +123,29 @@ def run_episode(
             log.error("Publishing failed (%s); sending the full episode instead.", e)
 
     delivery = Delivery(ep=ep, rendered=rendered, photos=photos, cover=cover, link=link, share=share)
-    for ch in channels:
-        ch.send(delivery)
-        log.info("Sent via %s (%s)", ch.name, "link" if link else "full episode")
-    history.record(today, [p.ref for p in photos], ep.title)
-    history.save()
-    return RunResult(ep, out, plan.page_url if link else None, share)
+    page_url = plan.page_url if link else None
+    if journal:
+        journal.stage(delivery, out, page_url)
+    deliver_once(channels, delivery, history, today, journal)
+    return RunResult(ep, out, page_url, share)
+
+
+def deliver_once(channels, delivery, history, today, journal=None):
+    for channel in channels:
+        if journal and not journal.reserve(channel.name):
+            continue
+        try:
+            channel.send(delivery)
+        except DeliveryNotSent:
+            if journal:
+                journal.complete(channel.name, delivered=False)
+            raise
+        if journal:
+            journal.complete(channel.name, delivered=True)
+        log.info("Sent via %s (%s)", channel.name, "link" if delivery.link else "full episode")
+    if not journal or not any(row["date"] == today.isoformat() for row in history.episodes):
+        history.record(today, [p.ref for p in delivery.photos], delivery.ep.title)
+        history.save()
 
 
 def _persist_rotated_token(source: PhotoSource) -> None:
@@ -146,7 +176,7 @@ def cmd_run(args) -> int:
     channels = [] if (args.dry_run or args.no_email) else make_channels(cfg, secrets)
     publisher = Publisher(cfg, secrets) if (cfg.publish.enabled and not args.dry_run) else None
     rng = random.Random(args.seed)
-    res = run_episode(cfg, source=source, client=client, channels=channels, today=date.today(), rng=rng,
+    res = run_episode(cfg, source=source, client=client, channels=channels, today=args.episode_date or date.today(), rng=rng,
                       dry_run=args.dry_run, publisher=publisher)
     print(f"✅ {res.episode.title}\n   {res.out_dir / 'photostory.html'}")
     if res.link and not os.getenv("GITHUB_ACTIONS"):  # CI logs may be public — link goes by email only
@@ -193,6 +223,7 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--fake-llm", action="store_true", help="Use a canned episode instead of calling Claude")
     r.add_argument("--source-path", help="Use a local folder instead of the configured source")
     r.add_argument("--seed", type=int, default=None)
+    r.add_argument("--episode-date", type=date.fromisoformat, help="Retry the same dated episode")
     r.set_defaults(fn=cmd_run)
 
     ls = sub.add_parser("list", help="Check the photo source and show what it finds")
