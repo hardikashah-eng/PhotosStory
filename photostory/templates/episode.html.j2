@@ -21,7 +21,10 @@
   }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--paper); color: var(--ink); font-family: var(--serif); line-height: 1.6; }
-  main { max-width: 860px; margin: 0 auto; padding: 32px 20px 80px; }
+  .skip { position: absolute; top: 0; left: 0; transform: translateY(-150%); padding: .7rem; background: var(--card); color: var(--ink); }
+  .skip:focus { transform: none; z-index: 1; }
+  :focus-visible { outline: 3px solid #175a82; outline-offset: 3px; }
+  main { overflow-wrap: anywhere; max-width: 860px; margin: 0 auto; padding: 32px 20px 80px; }
   header { text-align: center; padding: 24px 0 8px; }
   .kicker { font-family: var(--sans); font-size: 13px; letter-spacing: .14em; text-transform: uppercase; color: var(--accent); font-weight: 700; }
   h1 { font-size: clamp(32px, 6vw, 54px); line-height: 1.1; margin: 10px 0 8px; }
@@ -35,7 +38,7 @@
   .intro, .ending { font-size: 19px; }
   .beat { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 32px; align-items: center; margin: 40px 0; }
   .beat:nth-child(even) .polaroid { order: 2; }
-  .polaroid { background: #fff; padding: 12px 12px 14px; box-shadow: 0 6px 22px rgba(43,36,32,.16); transform: rotate(-2deg); transition: transform .25s; }
+  .polaroid { margin: 0; min-width: 0; background: #fff; padding: 12px 12px 14px; box-shadow: 0 6px 22px rgba(43,36,32,.16); transform: rotate(-2deg); transition: transform .25s; }
   .beat:nth-child(even) .polaroid { transform: rotate(1.8deg); }
   .polaroid:hover { transform: rotate(0) scale(1.02); }
   .polaroid img { width: 100%; display: block; background: #eee; }
@@ -46,10 +49,10 @@
   .quiz-q p.q { font-weight: 700; margin: 0 0 12px; font-size: 18px; }
   .opts { display: grid; gap: 8px; }
   .opts button { font: 600 16px var(--sans); text-align: left; padding: 10px 14px; border-radius: 10px; border: 1.5px solid #d9cdbb; background: #fff; color: var(--ink); cursor: pointer; }
-  .opts button:hover:not(:disabled) { border-color: var(--ink); }
+  .opts button:hover:not([aria-disabled="true"]) { border-color: var(--ink); }
   .opts button.right { background: #e3f4ea; border-color: var(--good); color: var(--good); }
   .opts button.wrong { background: #fbe4e1; border-color: var(--bad); color: var(--bad); text-decoration: line-through; }
-  .opts button:disabled { cursor: default; }
+  .opts button[aria-disabled="true"] { cursor: default; }
   .explain { display: none; margin: 10px 0 0; font-family: var(--sans); font-size: 15px; color: var(--muted); }
   .answered .explain { display: block; }
   .score { font-family: var(--sans); font-weight: 700; text-align: center; font-size: 18px; margin-top: 18px; min-height: 1.5em; }
@@ -65,18 +68,20 @@
     .beat { grid-template-columns: 1fr; gap: 16px; }
     .beat:nth-child(even) .polaroid { order: 0; }
   }
+  @media (prefers-reduced-motion: reduce) { .polaroid { transition: none; } }
   @media print { nav, .score { display: none; } .explain { display: block; } .polaroid { box-shadow: none; border: 1px solid #ddd; } }
 </style>
 </head>
 <body>
-<main>
+<a class="skip" href="#main-content">Skip to episode</a>
+<main id="main-content" tabindex="-1">
   <header>
     <div class="kicker">Thursday PhotoStory · {{ date_label }}</div>
     <h1>{{ ep.title }}</h1>
     <p class="tagline">{{ ep.tagline }}</p>
     <span class="theme">Starring {{ family_name }} · {{ ep.theme }}</span>
   </header>
-  <nav>
+  <nav aria-label="Episode sections">
     <a href="#story">📖 Story</a><a href="#quiz">🧠 Quiz</a><a href="#song">🎤 Song</a>
   </nav>
 
@@ -104,15 +109,16 @@
   <section id="quiz">
     <h2>🧠 Family Quiz</h2>
     {% for q in ep.quiz %}
-    <div class="quiz-q" data-answer="{{ q.answer }}">
-      <p class="q">{{ loop.index }}. {{ q.question }}</p>
+    <div class="quiz-q" data-answer="{{ q.answer }}" role="group" aria-labelledby="question-{{ loop.index }}">
+      <p class="q" id="question-{{ loop.index }}">{{ loop.index }}. {{ q.question }}</p>
       <div class="opts">
         {% for opt in q.options %}<button type="button" data-i="{{ loop.index0 }}">{{ "ABCD"[loop.index0] }}. {{ opt }}</button>{% endfor %}
       </div>
+      <p class="answer-status" role="status"></p>
       <p class="explain">{{ q.explanation }}</p>
     </div>
     {% endfor %}
-    <div class="score" id="score"></div>
+    <div class="score" id="score" role="status"></div>
   </section>
 
   <section id="song">
@@ -138,8 +144,14 @@
   qs.forEach(q => {
     const ans = +q.dataset.answer;
     q.querySelectorAll("button").forEach(b => b.addEventListener("click", () => {
+      if (q.classList.contains("answered")) return;
       const pick = +b.dataset.i;
-      q.querySelectorAll("button").forEach(x => { x.disabled = true; if (+x.dataset.i === ans) x.classList.add("right"); });
+      let correctOption = "";
+      q.querySelectorAll("button").forEach(x => {
+        x.setAttribute("aria-disabled", "true");
+        if (+x.dataset.i === ans) { x.classList.add("right"); correctOption = x.textContent.trim(); }
+      });
+      q.querySelector(".answer-status").textContent = pick === ans ? "Correct." : "Not quite. Correct answer: " + correctOption;
       if (pick !== ans) b.classList.add("wrong"); else right++;
       q.classList.add("answered");
       if (++done === qs.length) {
