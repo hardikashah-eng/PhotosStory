@@ -57,3 +57,36 @@ def test_lost_ack_refuses_automatic_resend_and_changed_destination(cfg, tmp_path
     assert channel.received == []
     with pytest.raises(ValueError, match="recipients changed"):
         run_episode(cfg, channels=[Channel("email", identity="new")], **kwargs)
+
+
+def test_changed_review_cannot_resend_old_staged_photo_set(cfg, tmp_path):
+    import json
+
+    from photostory.review import digest
+    from photostory.selector import photo_key
+
+    day = date(2026, 12, 6)
+    source = LocalSource(cfg.source.path)
+    cfg.review_required = True
+    cfg.delivery_journal = str(tmp_path / "review-must-match.sqlite3")
+    photos = [source.fetch(r, cfg.llm.image_max_side) for r in source.list_photos()
+              if "screenshot" not in r.name.lower()][:4]
+    approval = tmp_path / "approved.json"
+
+    def authorize(selection):
+        approval.write_text(json.dumps({
+            "version": 1, "date": day.isoformat(),
+            "photos": [{"id": photo_key(p.ref.id), "sha256": digest(p)} for p in selection],
+        }))
+
+    authorize(photos[:3])
+    channel = Channel("email", DeliveryNotSent("stopped before submit"))
+    kwargs = dict(source=source, today=day, client=None, rng=random.Random(0),
+                  channels=[channel], review_file=approval)
+    with pytest.raises(DeliveryNotSent):
+        run_episode(cfg, **kwargs)
+    authorize(photos[1:4])
+    channel.failure = None
+    with pytest.raises(ValueError, match="differs from the staged episode"):
+        run_episode(cfg, **kwargs)
+    assert channel.received == []

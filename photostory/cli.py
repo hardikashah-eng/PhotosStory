@@ -17,6 +17,7 @@ from .generator import fake_episode, generate_episode, shuffle_quiz
 from .journal import DeliveryNotSent, Journal, unpack
 from .models import Episode
 from .publish import Publisher
+from .review import approval_matches, review_page, reviewed_photos, write_private
 from .render import cover_photo, render_episode, render_link_email, write_outputs
 from .share import SharePack  # noqa: F401  (type only; rendering deps load lazily)
 from .selector import History, filter_refs, select_photos
@@ -63,8 +64,11 @@ def run_episode(
     rng: random.Random,
     dry_run: bool = False,
     publisher: Publisher | None = None,
+    review_file: Path | None = None,
 ) -> RunResult:
     history = History(cfg.history_file)
+    if cfg.review_required and review_file is None:
+        raise ValueError("Photo approval required: create a local review and pass --review-file")
     journal = None
     if cfg.delivery_journal and not dry_run and channels:
         identities = {ch.name: getattr(ch, "delivery_identity", ch.name) for ch in channels}
@@ -75,13 +79,27 @@ def run_episode(
             payload, page_url = saved
             private_out = journal.path.parent / (journal.path.name + ".attachments") / today.isoformat()
             delivery, out_dir = unpack(payload, private_out)
+            if review_file and not approval_matches(review_file, today, delivery.photos):
+                raise ValueError("New approval differs from the staged episode; no delivery was attempted")
             deliver_once(channels, delivery, history, today, journal)
             return RunResult(delivery.ep, out_dir, page_url, delivery.share)
-    photos = fetch_photos(source, cfg, today, history, rng)
+    if review_file:
+        refs = filter_refs(source.list_photos(), cfg.source.exclude_patterns, cfg.source.min_side_px)
+        photos = reviewed_photos(review_file, today, refs, source, cfg.llm.image_max_side, cfg.story.photo_count)
+    else:
+        photos = fetch_photos(source, cfg, today, history, rng)
     log.info("Writing episode from %d photos", len(photos))
     ep = fake_episode(photos, cfg) if client is None else generate_episode(photos, cfg, client, rng)
     ep = shuffle_quiz(ep, rng)
     cover = cover_photo(ep, photos)
+
+    # Use a fresh, private target for each reviewed output, so a prior selection's
+    # cards or video cannot be left beside the approved episode.
+    out_dir = Path(cfg.output_dir) / today.isoformat()
+    if review_file:
+        import tempfile
+        out_dir.mkdir(parents=True, exist_ok=True)
+        out_dir = Path(tempfile.mkdtemp(prefix="reviewed-", dir=out_dir))
 
     plan = publisher.plan(today) if (publisher and not dry_run) else None
     rendered = render_episode(
@@ -89,7 +107,7 @@ def run_episode(
         attached=cfg.email.attach_interactive_page,
         cover_url=plan.cover_url if plan else None,
     )
-    out = write_outputs(rendered, photos, Path(cfg.output_dir) / today.isoformat())
+    out = write_outputs(rendered, photos, out_dir)
     log.info("Episode '%s' written to %s", ep.title, out)
 
     share = None
@@ -160,6 +178,9 @@ def cmd_run(args) -> int:
     cfg = load_config(args.config)
     if args.source_path:
         cfg.source.type, cfg.source.path = "local", args.source_path
+    if cfg.review_required and args.review_file is None:
+        print("Photo approval required: create a local review and pass --review-file.", file=sys.stderr)
+        return 2
     secrets = Secrets.from_env()
     source = make_source(cfg, secrets)
     _persist_rotated_token(source)  # persist early: the old token may already be spent
@@ -176,11 +197,26 @@ def cmd_run(args) -> int:
     channels = [] if (args.dry_run or args.no_email) else make_channels(cfg, secrets)
     publisher = Publisher(cfg, secrets) if (cfg.publish.enabled and not args.dry_run) else None
     rng = random.Random(args.seed)
-    res = run_episode(cfg, source=source, client=client, channels=channels, today=args.episode_date or date.today(), rng=rng,
-                      dry_run=args.dry_run, publisher=publisher)
+    res = run_episode(
+        cfg, source=source, client=client, channels=channels, today=args.episode_date or date.today(),
+        rng=rng, dry_run=args.dry_run, publisher=publisher, review_file=args.review_file,
+    )
     print(f"✅ {res.episode.title}\n   {res.out_dir / 'photostory.html'}")
     if res.link and not os.getenv("GITHUB_ACTIONS"):  # CI logs may be public — link goes by email only
         print(f"🔗 {res.link}")
+    return 0
+
+
+def cmd_review(args) -> int:
+    cfg = load_config(args.config)
+    if args.source_path:
+        cfg.source.type, cfg.source.path = "local", args.source_path
+    source = make_source(cfg, Secrets.from_env())
+    _persist_rotated_token(source)
+    today = date.today()
+    photos = fetch_photos(source, cfg, today, History(cfg.history_file), random.Random(args.seed))
+    write_private(args.out, review_page(photos, today))
+    print(f"Local review written to {args.out}. Nothing was sent or published.")
     return 0
 
 
@@ -223,8 +259,16 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--fake-llm", action="store_true", help="Use a canned episode instead of calling Claude")
     r.add_argument("--source-path", help="Use a local folder instead of the configured source")
     r.add_argument("--seed", type=int, default=None)
+    r.add_argument("--review-file", type=Path, help="Use only photos explicitly approved in this local review")
     r.add_argument("--episode-date", type=date.fromisoformat, help="Retry the same dated episode")
     r.set_defaults(fn=cmd_run)
+
+    review = sub.add_parser("review", help="Create a private local photo approval page")
+    review.add_argument("--config", default="config.yaml")
+    review.add_argument("--source-path", help="Use a local folder instead of the configured source")
+    review.add_argument("--seed", type=int, default=None)
+    review.add_argument("--out", type=Path, required=True)
+    review.set_defaults(fn=cmd_review)
 
     ls = sub.add_parser("list", help="Check the photo source and show what it finds")
     ls.add_argument("--config", default="config.yaml")

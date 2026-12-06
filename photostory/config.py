@@ -97,6 +97,7 @@ class Config(BaseModel):
     email: EmailConfig = EmailConfig()
     publish: PublishConfig = PublishConfig()
     whatsapp: WhatsAppConfig = WhatsAppConfig()
+    review_required: bool = False
     delivery_journal: str | None = None  # optional private durable local SQLite database
     history_file: str = "state/history.json"
     output_dir: str = "out"
