@@ -77,7 +77,11 @@ def test_review_mutation_and_missing_review_fail_closed(cfg, tmp_path):
 def test_cli_review_is_local_and_opt_in(cfg, tmp_path):
     path = tmp_path / "review.html"
     assert main(["review", "--source-path", cfg.source.path, "--config", str(tmp_path / "no.yaml"), "--out", str(path)]) == 0
-    assert "data:image/jpeg;base64," in path.read_text()
+    html = path.read_text()
+    assert html.count('type="checkbox"') == 12  # all 12 shortlist candidates, not the default final 10
+    assert "Select at most 10 photos" in html
+    assert "Screenshot" not in html
+    assert "data:image/jpeg;base64," in html
     assert "type=\"checkbox\" checked" not in path.read_text()
     assert path.stat().st_mode & 0o077 == 0
     assert "Select at least three" in review_page([], date.today())

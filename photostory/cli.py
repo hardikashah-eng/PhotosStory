@@ -27,14 +27,15 @@ log = logging.getLogger("photostory")
 EXTRA_CANDIDATES = 5  # spare picks in case a download fails
 
 
-def fetch_photos(source: PhotoSource, cfg: Config, today: date, history: History, rng: random.Random) -> list[Photo]:
+def fetch_photos(source: PhotoSource, cfg: Config, today: date, history: History, rng: random.Random,
+                 *, for_review: bool = False) -> list[Photo]:
     refs = filter_refs(source.list_photos(), cfg.source.exclude_patterns, cfg.source.min_side_px)
     log.info("Found %d candidate photos", len(refs))
     k = cfg.story.photo_count
     picks = select_photos(refs, k + EXTRA_CANDIDATES, history, today, cfg.story.avoid_repeat_days, rng)
     photos: list[Photo] = []
     for ref in picks:
-        if len(photos) == k:
+        if not for_review and len(photos) == k:
             break
         try:
             photos.append(source.fetch(ref, cfg.llm.image_max_side))
@@ -180,8 +181,8 @@ def cmd_review(args) -> int:
     source = make_source(cfg, Secrets.from_env())
     _persist_rotated_token(source)
     today = date.today()
-    photos = fetch_photos(source, cfg, today, History(cfg.history_file), random.Random(args.seed))
-    write_private(args.out, review_page(photos, today))
+    photos = fetch_photos(source, cfg, today, History(cfg.history_file), random.Random(args.seed), for_review=True)
+    write_private(args.out, review_page(photos, today, max_count=cfg.story.photo_count))
     print(f"Local review written to {args.out}. Nothing was sent or published.")
     return 0
 
