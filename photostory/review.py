@@ -18,7 +18,7 @@ def digest(photo: Photo) -> str:
     return hashlib.sha256(photo.jpeg).hexdigest()
 
 
-def review_page(photos: list[Photo], episode_date: date) -> str:
+def review_page(photos: list[Photo], episode_date: date, *, max_count: int = 10) -> str:
     """Self-contained local review page. Nothing is selected by default."""
     cards = "".join(
         f'<label class="card"><img src="data:image/jpeg;base64,{base64.b64encode(p.jpeg).decode()}" alt="">'
@@ -32,12 +32,13 @@ def review_page(photos: list[Photo], episode_date: date) -> str:
 <title>Private PhotoStory review</title>
 <style>body{{max-width:60rem;margin:auto;padding:1rem;font:1rem system-ui}}main{{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr));gap:1rem}}.card{{border:1px solid;padding:.5rem;overflow-wrap:anywhere}}img{{display:block;width:100%;height:12rem;object-fit:contain}}button{{margin-block:1rem}}</style>
 </head><body><h1>Choose photos for {episode_date.isoformat()}</h1>
-<p>Only checked photos will be included. This file contains private images; keep it local.</p>
+<p>Select 3 to {max_count} photos. Only checked photos will be included. This file contains private images; keep it local.</p>
 <main>{cards}</main><button type="button" id="download">Download approval file</button>
 <p role="status" id="result"></p><script>
 document.getElementById("download").onclick = () => {{
  const photos = Array.from(document.querySelectorAll("input:checked"), n => ({{id:n.dataset.id,sha256:n.dataset.sha}}));
  if (photos.length < 3) {{ document.getElementById("result").textContent="Select at least three photos."; return; }}
+ if (photos.length > {max_count}) {{ document.getElementById("result").textContent="Select at most {max_count} photos."; return; }}
  const url = URL.createObjectURL(new Blob([JSON.stringify({{version:1,date:"{episode_date.isoformat()}",photos}})], {{type:"application/json"}}));
  const a = document.createElement("a"); a.href=url; a.download="photo-approval-{episode_date.isoformat()}.json"; a.click();
  setTimeout(() => URL.revokeObjectURL(url), 1000);
