@@ -79,7 +79,7 @@ def polls_text(ep: Episode) -> str:
 
 _CARD_CSS = f"""
 *{{box-sizing:border-box;margin:0;padding:0}}
-body{{width:{W}px;height:{H}px;overflow:hidden;font-family:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif;color:#2b2420}}
+body{{overflow-wrap:anywhere;width:{W}px;height:{H}px;overflow:hidden;font-family:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif;color:#2b2420}}
 .card{{width:{W}px;height:{H}px;position:relative;background:#fbf6ec;padding:64px 70px;display:flex;flex-direction:column;align-items:center}}
 .dark{{background:#2b2420;color:#fbf6ec}}
 .kicker{{font:700 26px/1 {SANS};letter-spacing:.16em;text-transform:uppercase;color:#d9572b}}
@@ -87,7 +87,7 @@ body{{width:{W}px;height:{H}px;overflow:hidden;font-family:"Iowan Old Style","Pa
 .pol{{background:#fff;padding:20px 20px 22px;box-shadow:0 14px 40px rgba(43,36,32,.18);margin:26px 0;display:flex;flex-direction:column;align-items:center}}
 .pol img{{display:block;max-width:900px;max-height:640px;width:auto;height:auto}}
 .cap{{font-family:"Segoe Print","Bradley Hand","Comic Neue","Comic Sans MS",cursive;font-size:34px;line-height:1.3;text-align:center;padding:18px 10px 0;max-width:900px}}
-.body{{width:100%;margin-bottom:34px}}
+.body{{overflow-wrap:anywhere;width:100%;margin-bottom:34px}}
 h2{{font-size:52px;line-height:1.12;margin:0 0 14px}}
 p.t{{font-size:36px;line-height:1.42}}
 .foot{{position:absolute;left:0;right:0;bottom:30px;text-align:center;font:600 22px/1 {SANS};color:#9a8d80;letter-spacing:.06em}}
@@ -121,7 +121,7 @@ def card_pages(ep: Episode, photos: list[Photo]) -> list[tuple[str, str]]:
             _page(f"""
   <div class='kicker'>Chapter {i} of {n}</div>
   <div class='mid'><div class='pol' style='transform:rotate({rot}deg)'><img src='{_uri(photos[b.photo - 1])}'><div class='cap'>{_e(c.caption)} {_e(c.emoji)}</div></div></div>
-  <div class='body'><h2>{_e(b.heading)}</h2><p class='t'>{_e(b.text)}</p></div>{foot}"""),
+  <div class='body'><h2>{_e(b.heading)}</h2><p class='t'>{_e(b.text)}</p></div>{foot}""", "chapter"),
         ))
     pages.append((
         f"{n + 1:02d}_ending",
@@ -212,6 +212,28 @@ def _chapter_scene(photo: Path, text: Path, seconds: float, out: Path) -> None:
 
 # ---------------------------------------------------------------- build
 
+def fit_chapter_card(page) -> bool:
+    """Fit without line clamps. A card which cannot fit remains unrendered."""
+    return page.evaluate("""() => {
+      const card = document.querySelector(".chapter");
+      if (!card) return true;
+      const img = card.querySelector("img");
+      const prose = card.querySelector(".t");
+      const caption = card.querySelector(".cap");
+      const heading = card.querySelector("h2");
+      const bottom = card.querySelector(".foot").getBoundingClientRect().top - 12;
+      for (let scale = 100; scale >= 40; scale -= 5) {
+        img.style.maxHeight = (640 * scale / 100) + "px";
+        caption.style.fontSize = Math.max(21, 34 * scale / 100) + "px";
+        prose.style.fontSize = Math.max(24, 36 * scale / 100) + "px";
+        heading.style.fontSize = Math.max(32, 52 * scale / 100) + "px";
+        if (card.querySelector(".body").getBoundingClientRect().bottom <= bottom &&
+            caption.getBoundingClientRect().bottom <= heading.getBoundingClientRect().top) return true;
+      }
+      return false;
+    }""")
+
+
 def _launch(pw):
     return pw.chromium.launch(executable_path=os.getenv("PHOTOSTORY_CHROME") or None)
 
@@ -238,10 +260,16 @@ def build_share_pack(ep: Episode, photos: list[Photo], out_dir: Path, video: boo
         browser = _launch(pw)
         try:
             page = browser.new_page(viewport={"width": W, "height": H})
+            skipped = set()
             for stem, doc in card_pages(ep, photos):
                 page.set_content(doc)
                 page.wait_for_timeout(100)
                 path = cards_dir / f"{stem}.jpg"
+                if not fit_chapter_card(page):
+                    log.warning("Skipping %s: text exceeds the share card's readable area", stem)
+                    path.unlink(missing_ok=True)
+                    skipped.add(stem)
+                    continue
                 Image.open(io.BytesIO(page.screenshot())).convert("RGB").save(path, quality=86, optimize=True)
                 pack.cards.append(path)
 
@@ -250,6 +278,8 @@ def build_share_pack(ep: Episode, photos: list[Photo], out_dir: Path, video: boo
                 scenes: list[Path] = []
                 _zoom_scene(pack.cards[0], 4, s := tmp / "s00.mp4"); scenes.append(s)
                 for i, b in enumerate(ep.story, 1):
+                    if f"{i:02d}_chapter" in skipped:
+                        continue  # do not clip the same text in the video
                     big.set_content(_photo_layer(photos[b.photo - 1])); big.wait_for_timeout(150)
                     photo_img = tmp / f"p{i:02d}.jpg"
                     big.screenshot(path=str(photo_img), type="jpeg", quality=92)
