@@ -164,3 +164,18 @@ Or put an entire private config in the `PHOTOSTORY_CONFIG_YAML` secret.
 - 📱 WhatsApp delivery channel (official Groups API is limited to bot-created groups of ≤8; posting into existing groups needs an unofficial bridge)
 - 🔊 Read-aloud audio of the story / sung version of the song
 - 🗳️ Family votes on next week's theme by replying to the email
+
+### Review photos before publishing
+
+Optional configuration: set `review_required: true` at the top level to block generation unless a review was supplied.
+Create a private local approval page, open it, select the photos to include, and download the approval file:
+
+```bash
+photostory review --source-path ~/Pictures --out out/photo-review.html
+photostory run --source-path ~/Pictures --review-file ~/Downloads/photo-approval-YYYY-MM-DD.json --fake-llm --dry-run
+```
+
+Remove the test flags only when ready to generate and deliver. Approval is tied to the local episode date and the
+exact normalized image bytes. Missing, changed, or filtered photos fail closed. Never upload the review HTML: it
+contains the full shortlisted pool (up to the episode count plus five), including unapproved alternatives. Review-required runs need an approval file per episode;
+the default schedule does not generate or substitute approval automatically.
