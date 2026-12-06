@@ -177,5 +177,5 @@ photostory run --source-path ~/Pictures --review-file ~/Downloads/photo-approval
 
 Remove the test flags only when ready to generate and deliver. Approval is tied to the local episode date and the
 exact normalized image bytes. Missing, changed, or filtered photos fail closed. Never upload the review HTML: it
-contains all candidate photos, including those not approved. Review-required runs need an approval file per episode;
+contains the full shortlisted pool (up to the episode count plus five), including unapproved alternatives. Review-required runs need an approval file per episode;
 the default schedule does not generate or substitute approval automatically.
