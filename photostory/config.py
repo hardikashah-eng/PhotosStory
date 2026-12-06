@@ -97,6 +97,7 @@ class Config(BaseModel):
     email: EmailConfig = EmailConfig()
     publish: PublishConfig = PublishConfig()
     whatsapp: WhatsAppConfig = WhatsAppConfig()
+    review_required: bool = False
     history_file: str = "state/history.json"
     output_dir: str = "out"
 
