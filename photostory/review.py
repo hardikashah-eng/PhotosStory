@@ -76,3 +76,14 @@ def reviewed_photos(path: Path, today: date, refs: list[PhotoRef], source: Photo
             raise ValueError("An approved photo changed. Create a new review; no substitutions were made.")
         photos.append(photo)
     return photos
+
+
+
+def approval_matches(path: Path, day: date, photos: list[Photo]) -> bool:
+    """Do not deliver a previously staged episode against a changed approval."""
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or data.get("version") != 1 or data.get("date") != day.isoformat():
+        return False
+    return data.get("photos") == [
+        {"id": photo_key(p.ref.id), "sha256": digest(p)} for p in photos
+    ]

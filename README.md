@@ -179,3 +179,19 @@ Remove the test flags only when ready to generate and deliver. Approval is tied 
 exact normalized image bytes. Missing, changed, or filtered photos fail closed. Never upload the review HTML: it
 contains the full shortlisted pool (up to the episode count plus five), including unapproved alternatives. Review-required runs need an approval file per episode;
 the default schedule does not generate or substitute approval automatically.
+### Retry a weekly delivery without sending it twice
+
+On a runner with a **persistent private volume**, set `delivery_journal: /private/photostory.sqlite3`
+in private configuration. Keep one journal per intended weekly edition. Before the first send, the runner
+stages the exact episode and its destination identities. A retry with the same date
+(`photostory run --episode-date YYYY-MM-DD`) reuses that copy and skips recipients' completed channel.
+An SMTP connection/login failure can be retried; a timeout after submission starts cannot safely be
+distinguished from success and blocks automatic repeat. Verify the mailbox or SMTP logs before any
+manual recovery; a Message-ID is not a provider idempotency key.
+
+The database contains photos, approved content and links. Treat it and its restored attachments as
+private; never commit them, put them in public CI artifacts, or attach them to requests for support.
+GitHub-hosted runners have ephemeral filesystems: this safeguard requires private persisted state
+(e.g. a volume on a self-hosted runner) and is off by default. It does not guarantee exactly-once
+delivery across external provider failures. If an uncompleted link delivery is retried long after the
+original date, verify its expiration before proceeding.

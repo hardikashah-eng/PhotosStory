@@ -6,6 +6,8 @@ WhatsApp share button) instead of the full content.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import smtplib
 from dataclasses import dataclass
 from email.message import EmailMessage
@@ -97,13 +99,34 @@ class EmailChannel:
             raise ValueError("SMTP_USERNAME and SMTP_PASSWORD must be set to send email.")
         self.cfg, self.secrets, self.smtp_factory = cfg, secrets, smtp_factory
 
+    @property
+    def delivery_identity(self) -> str:
+        route = json.dumps([
+            self.cfg.email.from_addr or self.secrets.smtp_username, sorted(self.cfg.email.to),
+            self.cfg.email.smtp_host, self.cfg.email.smtp_port,
+        ])
+        return hashlib.sha256(route.encode()).hexdigest()
+
     def send(self, d: Delivery) -> None:
+        from .journal import DeliveryNotSent
+
         sender = self.cfg.email.from_addr or self.secrets.smtp_username
-        msg = build_link_email(d, self.cfg, sender) if d.link else build_full_email(d, self.cfg, sender)
-        with self.smtp_factory(self.cfg.email.smtp_host, self.cfg.email.smtp_port, timeout=60) as smtp:
-            smtp.starttls()
-            smtp.login(self.secrets.smtp_username, self.secrets.smtp_password)
-            smtp.send_message(msg)
+        in_send = False
+        try:
+            msg = build_link_email(d, self.cfg, sender) if d.link else build_full_email(d, self.cfg, sender)
+            with self.smtp_factory(self.cfg.email.smtp_host, self.cfg.email.smtp_port, timeout=60) as smtp:
+                smtp.starttls()
+                smtp.login(self.secrets.smtp_username, self.secrets.smtp_password)
+                in_send = True
+                refused = smtp.send_message(msg)
+                if refused:
+                    # Some recipients may have accepted the message. The journal
+                    # must not automatically resend to the same list.
+                    raise RuntimeError("SMTP partially refused delivery; verify recipients before retrying")
+        except Exception as exc:
+            if not in_send:
+                raise DeliveryNotSent("Email was not submitted to SMTP; a retry is safe") from exc
+            raise
 
 
 def make_channels(cfg: Config, secrets: Secrets) -> list[Channel]:
