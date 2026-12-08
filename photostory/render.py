@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 from dataclasses import dataclass
 from datetime import date
@@ -12,7 +13,7 @@ from urllib.parse import quote
 from jinja2 import Environment, PackageLoader, select_autoescape
 from markupsafe import Markup, escape
 
-from .models import Episode
+from .models import Episode, check_episode
 from .sources.base import Photo
 
 
@@ -36,6 +37,11 @@ class Rendered:
     json: str
 
 
+def photo_binding(photos: list[Photo]) -> tuple[tuple[str, str], ...]:
+    """Bind photo numbers to the exact ordered inputs supplied to the caption writer."""
+    return tuple((photo.ref.id, hashlib.sha256(photo.jpeg).hexdigest()) for photo in photos)
+
+
 def render_episode(
     ep: Episode,
     photos: list[Photo],
@@ -43,7 +49,14 @@ def render_episode(
     family_name: str,
     attached: bool = True,
     cover_url: str | None = None,
+    *,
+    expected_photos: tuple[tuple[str, str], ...] | None = None,
 ) -> Rendered:
+    if expected_photos is not None and photo_binding(photos) != expected_photos:
+        raise ValueError("Photo order or contents changed after caption inputs were locked.")
+    problems = check_episode(ep, len(photos), len(ep.quiz))
+    if problems:
+        raise ValueError("Invalid episode references: " + "; ".join(problems))
     captions = {c.photo: c for c in ep.captions}
     data_uris = {i: "data:image/jpeg;base64," + base64.b64encode(p.jpeg).decode() for i, p in enumerate(photos, 1)}
     ctx = dict(

@@ -18,7 +18,7 @@ from .journal import DeliveryNotSent, Journal, unpack
 from .models import Episode
 from .publish import Publisher
 from .review import approval_matches, review_page, reviewed_photos, write_private
-from .render import cover_photo, render_episode, render_link_email, write_outputs
+from .render import cover_photo, photo_binding, render_episode, render_link_email, write_outputs
 from .share import SharePack  # noqa: F401  (type only; rendering deps load lazily)
 from .selector import History, filter_refs, select_photos
 from .sources import PhotoSource, make_source
@@ -90,9 +90,9 @@ def run_episode(
     else:
         photos = fetch_photos(source, cfg, today, history, rng)
     log.info("Writing episode from %d photos", len(photos))
+    expected_photos = photo_binding(photos)
     ep = fake_episode(photos, cfg) if client is None else generate_episode(photos, cfg, client, rng)
     ep = shuffle_quiz(ep, rng)
-    cover = cover_photo(ep, photos)
 
     # Use a fresh, private target for each reviewed output, so a prior selection's
     # cards or video cannot be left beside the approved episode.
@@ -107,7 +107,9 @@ def run_episode(
         ep, photos, today, cfg.story.family_name,
         attached=cfg.email.attach_interactive_page,
         cover_url=plan.cover_url if plan else None,
+        expected_photos=expected_photos,
     )
+    cover = cover_photo(ep, photos)
     out = write_outputs(rendered, photos, out_dir)
     log.info("Episode '%s' written to %s", ep.title, out)
 
@@ -221,6 +223,31 @@ def cmd_review(args) -> int:
     return 0
 
 
+def cmd_album_check(args) -> int:
+    """Probe only source metadata and filters, never fetch images or deliver."""
+    cfg = load_config(args.config)
+    if args.source_path:
+        cfg.source.type, cfg.source.path = "local", args.source_path
+    try:
+        source = make_source(cfg, Secrets.from_env())
+        # A remote driver's constructor may already have rotated its token.
+        _persist_rotated_token(source)
+        refs = source.list_photos()
+    except Exception as exc:
+        # Avoid leaking album names, share links, and provider credentials in logs.
+        print(f"Album access failed ({type(exc).__name__}). Check the folder and permissions.",
+              file=sys.stderr)
+        return 2
+    eligible = len(filter_refs(refs, cfg.source.exclude_patterns, cfg.source.min_side_px))
+    print(f"Album access OK: {len(refs)} images found, {eligible} eligible, "
+          f"{len(refs) - eligible} skipped by filters.")
+    print("Metadata only. Actual downloads or image decoding may still fail.")
+    if eligible < 3:
+        print("Not enough eligible photos for an episode.", file=sys.stderr)
+        return 1
+    return 0
+
+
 def cmd_list(args) -> int:
     cfg = load_config(args.config)
     source = make_source(cfg, Secrets.from_env())
@@ -274,6 +301,11 @@ def main(argv: list[str] | None = None) -> int:
     ls = sub.add_parser("list", help="Check the photo source and show what it finds")
     ls.add_argument("--config", default="config.yaml")
     ls.set_defaults(fn=cmd_list)
+
+    album = sub.add_parser("album-check", help="Count eligible and skipped photos without downloads or delivery")
+    album.add_argument("--config", default="config.yaml")
+    album.add_argument("--source-path", help="Use a local folder instead of the configured source")
+    album.set_defaults(fn=cmd_album_check)
 
     lg = sub.add_parser("onedrive-login", help="One-time Microsoft sign-in to get a refresh token")
     lg.add_argument("--client-id")
