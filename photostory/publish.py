@@ -15,6 +15,7 @@ The link is only ever sent by email — never logged in CI (logs of public repos
 
 from __future__ import annotations
 
+import re
 import secrets as pysecrets
 from dataclasses import dataclass
 from datetime import date
@@ -75,6 +76,20 @@ class Publisher:
         return PublishPlan(page_key, cover_key, self._url(page_key), self._url(cover_key))
 
     def upload(self, plan: PublishPlan, page_html: str, cover_jpeg: bytes) -> None:
-        common = {"Bucket": self.bucket, "CacheControl": "private, max-age=3600"}
+        common = {"Bucket": self.bucket, "CacheControl": "private, no-store"}
         self.s3.put_object(Key=plan.cover_key, Body=cover_jpeg, ContentType="image/jpeg", **common)
         self.s3.put_object(Key=plan.page_key, Body=page_html.encode(), ContentType="text/html; charset=utf-8", **common)
+
+    def unpublish(self, plan: PublishPlan) -> None:
+        """Remove exactly this episode's page and cover, never a prefix or a listing.
+
+        Retrying is supported if either removal failed. This does not revoke
+        copies already downloaded, forwarded, or cached outside the origin.
+        """
+        folder, sep, page = plan.page_key.rpartition("/")
+        expected = re.escape(self.prefix) + r"/[0-9]{4}-[0-9]{2}-[0-9]{2}-[A-Za-z0-9_-]{22}"
+        if (not sep or page != "index.html" or not re.fullmatch(expected, folder)
+                or plan.cover_key != f"{folder}/cover.jpg"):
+            raise ValueError("Unpublish requires the exact generated episode page and cover keys.")
+        self.s3.delete_object(Bucket=self.bucket, Key=plan.page_key)
+        self.s3.delete_object(Bucket=self.bucket, Key=plan.cover_key)

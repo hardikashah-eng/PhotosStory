@@ -195,3 +195,22 @@ GitHub-hosted runners have ephemeral filesystems: this safeguard requires privat
 (e.g. a volume on a self-hosted runner) and is off by default. It does not guarantee exactly-once
 delivery across external provider failures. If an uncompleted link delivery is retried long after the
 original date, verify its expiration before proceeding.
+
+### Album preflight and share-link expiration
+
+`photostory album-check --source-path ~/Pictures` counts eligible and filtered
+photo references without downloading images, generating an episode, or sending
+anything. A missing/inaccessible source fails separately from a readable album
+with too few eligible photos. An eligibility count does not guarantee decoding.
+
+Caption inputs are locked to the ordered photo IDs and normalized image bytes
+before generation; export stops if that ordering or those bytes change. This
+checks wiring, not whether a caption describes the image accurately.
+
+For automatically expiring links, use the private presigned mode and keep the
+origin private. Both page and cover links expire. An unlisted public URL does
+not expire automatically. To remove an episode early, the storage operator
+needs both exact object keys from the same publish plan. The `Publisher.unpublish`
+helper removes the page and cover and is safe to retry with that plan if either
+deletion fails. Test the procedure against a mock host first; origin removal
+does not recall previously downloaded or forwarded copies.
