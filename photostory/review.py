@@ -5,10 +5,12 @@ import base64
 import hashlib
 import json
 import os
+from io import BytesIO
 from datetime import date
 from pathlib import Path
 
 from markupsafe import escape
+from PIL import Image
 
 from .selector import photo_key
 from .sources.base import Photo, PhotoRef, PhotoSource
@@ -18,12 +20,31 @@ def digest(photo: Photo) -> str:
     return hashlib.sha256(photo.jpeg).hexdigest()
 
 
-def review_page(photos: list[Photo], episode_date: date, *, max_count: int = 10) -> str:
+def focal_crop(jpeg: bytes, width: int, height: int, x: float, y: float) -> str:
+    """Return a local-only crop, centering the focal point when edges allow."""
+    if not (0 <= x <= 1 and 0 <= y <= 1):
+        raise ValueError("Cover focal coordinates must be between 0 and 1")
+    with Image.open(BytesIO(jpeg)) as image:
+        iw, ih = image.size
+        scale = max(width / iw, height / ih)
+        cw, ch = width / scale, height / scale
+        left = max(0, min(x * iw - cw / 2, iw - cw))
+        top = max(0, min(y * ih - ch / 2, ih - ch))
+        output = BytesIO()
+        image.convert("RGB").resize((width, height), Image.Resampling.LANCZOS,
+                                    box=(left, top, min(iw, left + cw), min(ih, top + ch))).save(output, "JPEG")
+    return "data:image/jpeg;base64," + base64.b64encode(output.getvalue()).decode()
+
+
+def review_page(photos: list[Photo], episode_date: date, *, max_count: int = 10,
+                focal: tuple[float, float] = (0.5, 0.5)) -> str:
     """Self-contained local review page. Nothing is selected by default."""
     cards = "".join(
         f'<label class="card"><img src="data:image/jpeg;base64,{base64.b64encode(p.jpeg).decode()}" alt="">'
         f'<span><input type="checkbox" data-id="{photo_key(p.ref.id)}" data-sha="{digest(p)}"> '
-        f'Include {escape(p.ref.name)}</span></label>'
+        f'Include {escape(p.ref.name)}</span><details><summary>Cover crop preview</summary>'
+        f'<img src="{focal_crop(p.jpeg, 320, 180, *focal)}" alt="Landscape cover crop">'
+        f'<img src="{focal_crop(p.jpeg, 180, 320, *focal)}" alt="Portrait cover crop"></details></label>'
         for p in photos
     )
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
@@ -33,8 +54,13 @@ def review_page(photos: list[Photo], episode_date: date, *, max_count: int = 10)
 <style>body{{max-width:60rem;margin:auto;padding:1rem;font:1rem system-ui}}main{{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr));gap:1rem}}.card{{border:1px solid;padding:.5rem;overflow-wrap:anywhere}}img{{display:block;width:100%;height:12rem;object-fit:contain}}button{{margin-block:1rem}}</style>
 </head><body><h1>Choose photos for {episode_date.isoformat()}</h1>
 <p>Select 3 to {max_count} photos. Only checked photos will be included. This file contains private images; keep it local.</p>
-<main>{cards}</main><button type="button" id="download">Download approval file</button>
+<main>{cards}</main><p id="preview" role="status">0 selected.</p><button type="button" id="download">Download approval file</button>
 <p role="status" id="result"></p><script>
+document.querySelector("main").onchange = () => {{
+ const count = document.querySelectorAll("main input:checked").length;
+ document.getElementById("preview").textContent =
+    count + (count < 3 ? " selected for local review. Publishing still requires at least 3." : " selected.");
+}};
 document.getElementById("download").onclick = () => {{
  const photos = Array.from(document.querySelectorAll("input:checked"), n => ({{id:n.dataset.id,sha256:n.dataset.sha}}));
  if (photos.length < 3) {{ document.getElementById("result").textContent="Select at least three photos."; return; }}
