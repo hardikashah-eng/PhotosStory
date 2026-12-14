@@ -214,3 +214,13 @@ needs both exact object keys from the same publish plan. The `Publisher.unpublis
 helper removes the page and cover and is safe to retry with that plan if either
 deletion fails. Test the procedure against a mock host first; origin removal
 does not recall previously downloaded or forwarded copies.
+
+### Small albums and offline handoff
+
+`photostory review --source-path ./album --out ./review.html --focal-x 0.7 --focal-y 0.4`
+creates a private review even when fewer than three photos are usable. The optional focal coordinates
+run left to right and top to bottom from 0 to 1 and affect landscape and portrait cover previews only.
+Reviewing two photos does not create an approval or relax the three-photo publish minimum.
+
+`photostory handoff-preview --source-path ./album --out ./handoff.md` lists what is needed from
+a local album without reading service credentials, creating a link, or contacting any service.

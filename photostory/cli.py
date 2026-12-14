@@ -42,7 +42,7 @@ def fetch_photos(source: PhotoSource, cfg: Config, today: date, history: History
             photos.append(source.fetch(ref, cfg.llm.image_max_side))
         except Exception as e:  # one bad file shouldn't ruin Thursday
             log.warning("Skipping %s: %s", ref.name, e)
-    if len(photos) < 3:
+    if len(photos) < 3 and not for_review:
         raise RuntimeError(f"Only {len(photos)} usable photos found — need at least 3.")
     return photos
 
@@ -218,8 +218,29 @@ def cmd_review(args) -> int:
     _persist_rotated_token(source)
     today = date.today()
     photos = fetch_photos(source, cfg, today, History(cfg.history_file), random.Random(args.seed), for_review=True)
-    write_private(args.out, review_page(photos, today, max_count=cfg.story.photo_count))
+    write_private(args.out, review_page(photos, today, max_count=cfg.story.photo_count,
+                                         focal=(args.focal_x, args.focal_y)))
     print(f"Local review written to {args.out}. Nothing was sent or published.")
+    return 0
+
+
+def cmd_handoff_preview(args) -> int:
+    """Describe requirements from only local album metadata; never instantiate a connector."""
+    cfg = load_config(args.config)
+    cfg.source.type, cfg.source.path = "local", args.source_path
+    refs = make_source(cfg, Secrets()).list_photos()
+    eligible = len(filter_refs(refs, cfg.source.exclude_patterns, cfg.source.min_side_px))
+    check = "Three or more eligible candidates found." if eligible >= 3 else "More eligible photos are needed."
+    report = (
+        "# Private PhotoStory handoff preview\n\n"
+        "Nothing fetched from a remote source, uploaded, emailed, or shared.\n\n"
+        f"- Local eligible candidates: {eligible}. {check}\n"
+        "- Required: at least three approved photo files for this episode.\n"
+        "- Required before delivery: a rendered story and selected cover.\n"
+        "- Share link: not generated.\n"
+    )
+    write_private(args.out, report)
+    print("Private handoff preview written. No live link was generated.")
     return 0
 
 
@@ -296,7 +317,15 @@ def main(argv: list[str] | None = None) -> int:
     review.add_argument("--source-path", help="Use a local folder instead of the configured source")
     review.add_argument("--seed", type=int, default=None)
     review.add_argument("--out", type=Path, required=True)
+    review.add_argument("--focal-x", type=float, default=0.5)
+    review.add_argument("--focal-y", type=float, default=0.5)
     review.set_defaults(fn=cmd_review)
+
+    handoff = sub.add_parser("handoff-preview", help="Write a private no-network handoff requirements list")
+    handoff.add_argument("--config", default="config.yaml")
+    handoff.add_argument("--source-path", required=True, help="Local album folder only")
+    handoff.add_argument("--out", type=Path, required=True)
+    handoff.set_defaults(fn=cmd_handoff_preview)
 
     ls = sub.add_parser("list", help="Check the photo source and show what it finds")
     ls.add_argument("--config", default="config.yaml")
